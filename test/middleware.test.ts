@@ -550,6 +550,49 @@ describe('test/body-parser.test.ts', () => {
         .send({ foo: 'bar' })
         .expect({ foo: 'bar' });
     });
+
+    it('should reuse the upstream request body with its raw body before the patchNode skip, and fall back to parsing when absent', async () => {
+      const upstreamParsedBody = { event: 'webhook' };
+      const upstreamRawBody = '{"event":"webhook"}';
+
+      // reuse: the upstream gateway already parsed the request body while both
+      // patchNode and enableRawChecking are enabled
+      const reusedApp = new Koa();
+      reusedApp.use(async (ctx, next) => {
+        ctx.req.body = upstreamParsedBody;
+        ctx.req.rawBody = upstreamRawBody;
+        await next();
+      });
+      reusedApp.use(bodyParser({ patchNode: true, enableRawChecking: true }));
+      reusedApp.use(async (ctx) => {
+        expect(ctx.request.body).toEqual(upstreamParsedBody);
+        expect(ctx.request.rawBody).toEqual(upstreamRawBody);
+        ctx.body = ctx.request.body;
+      });
+
+      await request(reusedApp.callback())
+        .post('/')
+        .send({ foo: 'bar' })
+        .expect(upstreamParsedBody);
+
+      // fallback: no upstream request body means the stream still gets parsed
+      const fallbackApp = createApp({
+        patchNode: true,
+        enableRawChecking: true,
+      });
+      fallbackApp.use(async (ctx) => {
+        expect(ctx.request.body).toEqual({ foo: 'bar' });
+        expect(ctx.request.rawBody).toEqual('{"foo":"bar"}');
+        expect(ctx.req.body).toEqual({ foo: 'bar' });
+        expect(ctx.req.rawBody).toEqual('{"foo":"bar"}');
+        ctx.body = ctx.request.body;
+      });
+
+      await request(fallbackApp.callback())
+        .post('/')
+        .send({ foo: 'bar' })
+        .expect({ foo: 'bar' });
+    });
   });
 
   describe('request closed', () => {

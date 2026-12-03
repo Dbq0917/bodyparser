@@ -10,7 +10,7 @@ declare module 'koa' {
   // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
   interface Request {
     body?: unknown;
-    rawBody: string;
+    rawBody?: string;
   }
 }
 
@@ -18,7 +18,7 @@ declare module 'http' {
   // eslint-disable-next-line @typescript-eslint/consistent-type-definitions
   interface IncomingMessage {
     body?: unknown;
-    rawBody: string;
+    rawBody?: string;
   }
 }
 /**
@@ -78,17 +78,27 @@ export function bodyParserWrapper(opts: BodyParserOptions = {}) {
     if (
       // method souldn't be parsed
       !parsedMethods.includes(ctx.method.toUpperCase()) ||
-      // patchNode enabled and raw request already parsed
-      (patchNode && ctx.req.body !== undefined) ||
       // koa request body already parsed
       ctx.request.body !== undefined ||
       // bodyparser disabled
       ctx.disableBodyParser
     )
       return next();
-    // raw request parsed and contain 'body' values and it's enabled to override the koa request
-    if (enableRawChecking && ctx.req.body !== undefined) {
+
+    // upstream (e.g. a gateway) already parsed the raw request body, reuse it
+    // first together with its raw string so downstream signature checks keep
+    // working regardless of the patchNode setting
+    if (ctx.req.body !== undefined && enableRawChecking) {
       ctx.request.body = ctx.req.body;
+      if (ctx.request.rawBody === undefined && ctx.req.rawBody !== undefined) {
+        ctx.request.rawBody = ctx.req.rawBody;
+      }
+
+      return next();
+    }
+
+    // patchNode enabled and raw request already parsed
+    if (patchNode && ctx.req.body !== undefined) {
       return next();
     }
 
